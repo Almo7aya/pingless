@@ -29,6 +29,13 @@ pub struct ExitConfig {
     /// Allow flows to private, loopback and link-local destinations. Off by default so
     /// the relay cannot be used to reach its own LAN.
     pub allow_private: bool,
+    /// When not empty, flows may go to these exact addresses only (and nowhere else),
+    /// e.g. a WireGuard server on the relay's loopback carried by openlag-fwd.
+    pub allow_dst: Vec<SocketAddr>,
+    /// Answer only over paths that carried data lately (the client's active routes),
+    /// not over every path the client probes. With many routes on metered links this
+    /// keeps the download at `multipath` copies instead of one per route.
+    pub reply_data_paths: bool,
 }
 
 struct Session {
@@ -39,8 +46,35 @@ struct Session {
 struct SessionState {
     /// Client addresses (one per path), keyed by (listen socket index, address).
     paths: HashMap<(usize, SocketAddr), Instant>,
+    /// The subset of `paths` that carried data, with the time of the latest data.
+    data_paths: HashMap<(usize, SocketAddr), Instant>,
     flows: HashMap<u32, Flow>,
     last_seen: Instant,
+}
+
+impl SessionState {
+    /// Where answers go: every path heard from within PATH_TTL (data paths only with
+    /// `data_only`); failing that, the latest path, so an idle client still gets them.
+    fn reply_targets(&self, data_only: bool, now: Instant) -> Vec<(usize, SocketAddr)> {
+        let map = if data_only && !self.data_paths.is_empty() {
+            &self.data_paths
+        } else {
+            &self.paths
+        };
+        let live: Vec<_> = map
+            .iter()
+            .filter(|(_, t)| now - **t < PATH_TTL)
+            .map(|(k, _)| *k)
+            .collect();
+        if !live.is_empty() {
+            return live;
+        }
+        map.iter()
+            .max_by_key(|(_, t)| **t)
+            .map(|(k, _)| *k)
+            .into_iter()
+            .collect()
+    }
 }
 
 struct Flow {
@@ -167,6 +201,9 @@ impl Exit {
             let mut st = session.state.lock();
             st.last_seen = now;
             st.paths.insert((idx, from), now);
+            if matches!(body, Body::Data(_)) {
+                st.data_paths.insert((idx, from), now);
+            }
         }
 
         match body {
@@ -193,6 +230,7 @@ impl Exit {
             cipher: self.keys.session(id, true),
             state: Mutex::new(SessionState {
                 paths: HashMap::new(),
+                data_paths: HashMap::new(),
                 flows: HashMap::new(),
                 last_seen: Instant::now(),
             }),
@@ -201,11 +239,12 @@ impl Exit {
 
     async fn upstream(self: &Arc<Self>, session: &Arc<Session>, d: DataBody<'_>) -> Result<()> {
         anyhow::ensure!(d.peer.port() != 0, "destination port 0");
-        anyhow::ensure!(
-            self.cfg.allow_private || is_public(d.peer.ip()),
-            "destination {} is not public",
-            d.peer
-        );
+        let allowed = if self.cfg.allow_dst.is_empty() {
+            self.cfg.allow_private || is_public(d.peer.ip())
+        } else {
+            self.cfg.allow_dst.contains(&d.peer)
+        };
+        anyhow::ensure!(allowed, "destination {} is not allowed", d.peer);
 
         let socket = {
             let mut st = session.state.lock();
@@ -253,6 +292,7 @@ impl Exit {
             // Only the listener sockets, not the whole Exit: a strong reference here
             // would form a cycle (Exit -> session -> flow -> reader -> Exit).
             let listeners = self.sockets.clone();
+            let data_only = self.cfg.reply_data_paths;
             let session = Arc::downgrade(session);
             let socket = socket.clone();
             let last_active = last_active.clone();
@@ -285,15 +325,10 @@ impl Exit {
                         continue;
                     }
                     // Send a copy down every live path; the client keeps the first one.
-                    let targets: Vec<_> = {
-                        let st = session.state.lock();
-                        let now = Instant::now();
-                        st.paths
-                            .iter()
-                            .filter(|(_, t)| now - **t < PATH_TTL)
-                            .map(|(k, _)| *k)
-                            .collect()
-                    };
+                    let targets = session
+                        .state
+                        .lock()
+                        .reply_targets(data_only, Instant::now());
                     for (idx, addr) in targets {
                         let _ = listeners[idx].send_to(&out, addr).await;
                     }
@@ -321,6 +356,7 @@ impl Exit {
                 keep
             });
             st.paths.retain(|_, t| now - *t < SESSION_IDLE);
+            st.data_paths.retain(|_, t| now - *t < SESSION_IDLE);
             !st.flows.is_empty() || now - st.last_seen < SESSION_IDLE
         });
     }

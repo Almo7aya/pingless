@@ -1,0 +1,43 @@
+# openlag-fwd: carry a WireGuard tunnel over Pingless relays from a multi-WAN router.
+# See docs/router.md. Addresses below are documentation examples.
+
+# WireGuard on the router uses this as its peer endpoint. Keep it on loopback.
+listen = "127.0.0.1:59410"
+# WireGuard on the relay, as the exit sees it. Start the exit with
+#   openlag-relay exit --listen 0.0.0.0:7000 --listen 0.0.0.0:47000 \
+#     --allow-dst 127.0.0.1:51820 --reply-data-paths
+# (--reply-data-paths: answers come down the active routes only, not all six).
+target = "127.0.0.1:51820"
+
+# Pre-shared key (same as OPENLAG_PSK on the exit), one line, readable by root only.
+psk_file = "/etc/openlag/madrid.psk"
+# Routes, flow and counters as JSON, rewritten every status_interval_secs.
+status_file = "/var/run/openlag/madrid.json"
+status_interval_secs = 2
+
+# Every packet goes over the best 2 routes; the first copy to arrive wins.
+multipath = 2
+# Probe every route this often while traffic flows (score = srtt + 2 x jitter + 10 ms per % loss).
+probe_interval_ms = 250
+# Metered uplinks: probe every 15 s while idle. A probe round costs ~150 bytes per route,
+# so 6 routes cost about 5 MB a day when nothing is played.
+idle_probe_interval_ms = 15000
+# More than this many packets a second from WireGuard (a game, not keepalives) = traffic.
+busy_pps = 5
+busy_hold_secs = 30
+# A route must beat the worst active one by this much to replace it.
+switch_margin_ms = 5.0
+
+[[exits]]
+name = "madrid"
+routes = [
+  # device = pin the route to an uplink (SO_BINDTODEVICE); holds under mwan3/policy routing.
+  { name = "wan2",        via = "203.0.113.10:7000",  device = "eth2" },
+  { name = "wan3",        via = "203.0.113.10:7000",  device = "eth3" },
+  # Another port of the same exit: a different flow hash through the ISP.
+  { name = "wan2-47000",  via = "203.0.113.10:47000", device = "eth2" },
+  { name = "wan3-47000",  via = "203.0.113.10:47000", device = "eth3" },
+  # Through a bridge at another provider: a different way into the exit's network.
+  { name = "wan2-bridge", via = "198.51.100.20:7001", device = "eth2" },
+  { name = "wan3-bridge", via = "198.51.100.20:7001", device = "eth3" },
+]

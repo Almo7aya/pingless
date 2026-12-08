@@ -8,8 +8,9 @@ use serde::Serialize;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Loss is computed over this many finished probes.
 const LOSS_WINDOW: usize = 50;
-/// A route with no answer for this long is considered down.
-const DEAD_AFTER: Duration = Duration::from_secs(3);
+/// A route with no answer for this long is considered down (while probing at the
+/// normal rate; idle probing stretches it, see [`PathStats::set_dead_after`]).
+pub(crate) const DEAD_AFTER: Duration = Duration::from_secs(3);
 /// Score penalty per percent of loss, in ms.
 const LOSS_PENALTY_MS: f64 = 10.0;
 
@@ -22,6 +23,7 @@ pub(crate) struct PathStats {
     rttvar: f64,
     last_rtt: Option<f64>,
     last_answer: Option<Instant>,
+    dead_after: Duration,
     pub(crate) bytes_up: u64,
     pub(crate) bytes_down: u64,
 }
@@ -35,9 +37,16 @@ impl PathStats {
             rttvar: 0.0,
             last_rtt: None,
             last_answer: None,
+            dead_after: DEAD_AFTER,
             bytes_up: 0,
             bytes_down: 0,
         }
+    }
+
+    /// How long without an answer before the route counts as down. Must cover a few
+    /// probe intervals, so it grows while the engine probes slowly.
+    pub(crate) fn set_dead_after(&mut self, d: Duration) {
+        self.dead_after = d;
     }
 
     pub(crate) fn on_probe_sent(&mut self, probe: u32, now: Instant) {
@@ -94,7 +103,7 @@ impl PathStats {
     }
 
     pub(crate) fn alive(&self, now: Instant) -> bool {
-        self.last_answer.is_some_and(|t| now - t < DEAD_AFTER)
+        self.last_answer.is_some_and(|t| now - t < self.dead_after)
     }
 
     /// Lower is better. None while the route has never answered or is down.
@@ -156,6 +165,9 @@ pub struct Snapshot {
     pub paths: Vec<PathSnapshot>,
     pub flows: Vec<FlowSnapshot>,
     pub dropped_upstream: u64,
+    /// Game traffic is flowing, so routes are probed at the normal rate (always true
+    /// without an idle probe interval).
+    pub busy: bool,
     pub preferred_exit: Option<String>,
     /// TCP connections redirected through proxies (largest first, up to 200).
     pub tcp: Vec<crate::tcp::TcpSnapshot>,

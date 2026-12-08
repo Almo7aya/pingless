@@ -3376,6 +3376,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "openlag-fwd"
+version = "1.1.4"
+dependencies = [
+ "anyhow",
+ "clap",
+ "openlag-core",
+ "openlag-relay",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "openlag-gui"
 version = "1.1.4"
 dependencies = [

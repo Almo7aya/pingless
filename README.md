@@ -10,6 +10,13 @@ Pingless captures the traffic of the programs you choose (games, a browser, a te
 anything) and sends it through **your** VPN subscriptions or **your own** relay servers.
 No TUN adapter, no system-wide VPN: everything else stays direct.
 
+> **This fork** adds `openlag-fwd`, which runs the relay transport on a multi-WAN
+> router (OpenWrt) underneath a WireGuard tunnel: routes pinned to uplinks by
+> interface, slow probing while idle for metered links, and exit options to deliver
+> only to WireGuard on loopback (`--allow-dst`) and to answer only over active routes
+> (`--reply-data-paths`). See [docs/router.md](docs/router.md).
+> Linux builds: `.\scripts\build-linux.ps1`.
+
 [Русский ниже](#по-русски)
 
 ```
@@ -97,6 +104,7 @@ the Linux relays need `rustup target add x86_64-unknown-linux-musl aarch64-unkno
 | `openlag-capture` | Windows packet capture and injection (WinDivert) |
 | `openlag-proxy` | subscriptions, links, xray-core configs, WireGuard |
 | `openlag-cli` | `openlag` command-line client |
+| `openlag-fwd` | router forwarder: one local UDP endpoint (WireGuard) over relays (this fork) |
 | `openlag-gui` | desktop app (Tauri) |
 | `openlag-setup` | installer and uninstaller |
 

@@ -13,7 +13,8 @@ tracing.workspace = true
 serde.workspace = true
 parking_lot.workspace = true
 rand.workspace = true
-socket2.workspace = true
+# "all" for bind_device (routes pinned to an interface on Linux)
+socket2 = { workspace = true, features = ["all"] }
 
 [dev-dependencies]
 openlag-relay = { path = "../openlag-relay" }

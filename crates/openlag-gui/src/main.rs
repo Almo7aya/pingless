@@ -281,6 +281,9 @@ impl AppState {
             probe_interval_ms: s.probe_interval_ms.clamp(100, 5000),
             switch_margin_ms: 5.0,
             flow_idle_secs: 120,
+            idle_probe_interval_ms: None,
+            busy_pps: 5,
+            busy_hold_secs: 30,
         };
         let probe: Vec<(String, std::net::SocketAddr)> = cfg
             .proxies

@@ -38,6 +38,8 @@ async fn exit() -> SocketAddr {
         listen: vec![local()],
         psk: PSK.into(),
         allow_private: true,
+        allow_dst: vec![],
+        reply_data_paths: false,
     })
     .await
     .unwrap();
@@ -100,6 +102,7 @@ fn route(name: &str, via: SocketAddr) -> RouteSpec {
         name: name.into(),
         via,
         bind: None,
+        device: None,
     }
 }
 
@@ -117,6 +120,9 @@ fn config(routes: Vec<RouteSpec>, multipath: usize) -> EngineConfig {
         probe_interval_ms: 50,
         switch_margin_ms: 5.0,
         flow_idle_secs: 120,
+        idle_probe_interval_ms: None,
+        busy_pps: 5,
+        busy_hold_secs: 30,
     }
 }
 

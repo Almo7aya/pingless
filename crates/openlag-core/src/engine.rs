@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -17,7 +17,7 @@ use tracing::{debug, info, warn};
 
 use crate::config::{EngineConfig, ProxySpec, RouteSpec};
 use crate::socks::{self, Association};
-use crate::stats::{FlowRtt, FlowSnapshot, PathSnapshot, PathStats, Snapshot};
+use crate::stats::{DEAD_AFTER, FlowRtt, FlowSnapshot, PathSnapshot, PathStats, Snapshot};
 use crate::tcp;
 
 /// A captured UDP flow, as the game sees it.
@@ -117,6 +117,10 @@ struct Inner {
     flows: Mutex<Flows>,
     downstream: DownstreamFn,
     dropped_upstream: AtomicU64,
+    /// Every packet handed to send_upstream; the prober derives the traffic rate.
+    up_packets: AtomicU64,
+    /// Probing at the normal rate (game traffic, or no idle interval configured).
+    busy: AtomicBool,
     probe_seq: AtomicU32,
     started: Instant,
     /// Capture threads call into the engine from outside the runtime.
@@ -213,6 +217,8 @@ impl Engine {
             flows: Mutex::default(),
             downstream,
             dropped_upstream: AtomicU64::new(0),
+            up_packets: AtomicU64::new(0),
+            busy: AtomicBool::new(true),
             probe_seq: AtomicU32::new(0),
             started: Instant::now(),
             rt: tokio::runtime::Handle::current(),
@@ -330,6 +336,9 @@ fn open_socket(route: &RouteSpec) -> Result<UdpSocket> {
         Domain::IPV6
     };
     let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
+    if let Some(dev) = &route.device {
+        bind_device(&socket, dev)?;
+    }
     let local: SocketAddr = match (route.bind, route.via) {
         (Some(ip), via) => {
             anyhow::ensure!(
@@ -348,6 +357,18 @@ fn open_socket(route: &RouteSpec) -> Result<UdpSocket> {
     Ok(UdpSocket::from_std(socket.into())?)
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn bind_device(socket: &Socket, dev: &str) -> Result<()> {
+    socket
+        .bind_device(Some(dev.as_bytes()))
+        .with_context(|| format!("bind to device {dev} (needs root or CAP_NET_RAW)"))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn bind_device(_: &Socket, dev: &str) -> Result<()> {
+    anyhow::bail!("device {dev}: binding to an interface works on Linux only; use bind")
+}
+
 impl Inner {
     fn exit_name(&self, exit: ExitRef) -> &str {
         match exit {
@@ -362,6 +383,7 @@ impl Inner {
         payload: &[u8],
         prefer: Option<&str>,
     ) -> Upstream {
+        self.up_packets.fetch_add(1, Ordering::Relaxed);
         let mut flows = self.flows.lock();
         let id = match flows.by_key.get(&key) {
             Some(id) => *id,
@@ -763,28 +785,92 @@ impl Inner {
         }
     }
 
+    /// One latency probe on every route.
+    fn probe_round(&self, now: Instant, buf: &mut Vec<u8>) {
+        let sent_us = (now - self.started).as_micros() as u64;
+        for path in &self.paths {
+            let probe = self.probe_seq.fetch_add(1, Ordering::Relaxed);
+            let ping = Body::Ping(PingBody {
+                path: path.id,
+                probe,
+                sent_us,
+            });
+            if self.exits[path.exit].cipher.seal(&ping, buf).is_err() {
+                continue;
+            }
+            // Record before sending so a fast answer always finds its probe.
+            path.stats.lock().on_probe_sent(probe, now);
+            let _ = path.socket.try_send_to(buf, path.spec.via);
+        }
+    }
+
+    /// Switches between normal and idle probing. Slow probing keeps routes alive for
+    /// two idle intervals, so one lost probe does not drop a route.
+    fn set_probe_mode(&self, busy: bool, idle: Duration) {
+        let dead_after = if busy {
+            DEAD_AFTER
+        } else {
+            idle * 2 + Duration::from_secs(1)
+        };
+        for p in &self.paths {
+            p.stats.lock().set_dead_after(dead_after);
+        }
+        self.busy.store(busy, Ordering::Relaxed);
+        info!(
+            "{}: probing every {} ms",
+            if busy { "traffic" } else { "idle" },
+            if busy { self.cfg.probe_interval() } else { idle }.as_millis()
+        );
+    }
+
     async fn probe_loop(self: Arc<Self>) {
-        let mut tick = tokio::time::interval(self.cfg.probe_interval());
+        let fast = self.cfg.probe_interval();
+        let idle = self.cfg.idle_probe_interval();
+        let mut tick = tokio::time::interval(fast);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_sweep = Instant::now();
         let mut buf = Vec::with_capacity(64);
+        // Idle probing: slow rounds until game traffic shows up.
+        let mut last_round: Option<Instant> = None;
+        let mut rate_start = Instant::now();
+        let mut rate_base = 0u64;
+        let mut busy_until: Option<Instant> = None;
+        let mut busy = true;
+        if let Some(iv) = idle {
+            busy = false;
+            self.set_probe_mode(false, iv);
+        }
         loop {
             tick.tick().await;
             let now = Instant::now();
-            let sent_us = (now - self.started).as_micros() as u64;
-            for path in &self.paths {
-                let probe = self.probe_seq.fetch_add(1, Ordering::Relaxed);
-                let ping = Body::Ping(PingBody {
-                    path: path.id,
-                    probe,
-                    sent_us,
-                });
-                if self.exits[path.exit].cipher.seal(&ping, &mut buf).is_err() {
-                    continue;
+            let mut interval = fast;
+            if let Some(idle_iv) = idle {
+                let elapsed = now - rate_start;
+                if elapsed >= Duration::from_secs(1) {
+                    let total = self.up_packets.load(Ordering::Relaxed);
+                    let pps = (total - rate_base) as f64 / elapsed.as_secs_f64();
+                    (rate_base, rate_start) = (total, now);
+                    if pps >= self.cfg.busy_pps as f64 {
+                        busy_until = Some(now + Duration::from_secs(self.cfg.busy_hold_secs));
+                    }
                 }
-                // Record before sending so a fast answer always finds its probe.
-                path.stats.lock().on_probe_sent(probe, now);
-                let _ = path.socket.try_send_to(&buf, path.spec.via);
+                let now_busy = busy_until.is_some_and(|t| now < t);
+                if now_busy != busy {
+                    busy = now_busy;
+                    self.set_probe_mode(busy, idle_iv);
+                    // Measure at once: routes last heard from up to an idle interval ago.
+                    last_round = None;
+                }
+                if !busy {
+                    interval = idle_iv;
+                }
+            }
+            // Without an idle interval every tick is a round, as before.
+            let due = idle.is_none()
+                || last_round.is_none_or(|t| now - t + Duration::from_millis(5) >= interval);
+            if due {
+                last_round = Some(now);
+                self.probe_round(now, &mut buf);
             }
             for exit in &self.exits {
                 self.reselect(exit, now);
@@ -941,6 +1027,7 @@ impl Inner {
             paths,
             flows,
             dropped_upstream: self.dropped_upstream.load(Ordering::Relaxed),
+            busy: self.busy.load(Ordering::Relaxed),
             preferred_exit: self.preferred.lock().clone(),
             tcp: self.tcp_table.snapshot(),
         }

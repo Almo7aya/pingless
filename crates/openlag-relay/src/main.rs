@@ -24,6 +24,15 @@ enum Role {
         /// Allow flows to private and loopback addresses (for local testing only).
         #[arg(long)]
         allow_private: bool,
+        /// Allow flows to this exact address only; can be repeated. Overrides the
+        /// public/private rule, e.g. `--allow-dst 127.0.0.1:51820` for a WireGuard
+        /// server carried by openlag-fwd.
+        #[arg(long)]
+        allow_dst: Vec<SocketAddr>,
+        /// Answer only over the client's routes that carried data in the last 5 s,
+        /// not over every route it probes (saves download on metered links).
+        #[arg(long)]
+        reply_data_paths: bool,
     },
     /// Bridge node: forwards encrypted datagrams to one exit.
     Bridge {
@@ -46,11 +55,15 @@ async fn main() -> Result<()> {
             listen,
             psk,
             allow_private,
+            allow_dst,
+            reply_data_paths,
         } => {
             run_exit(ExitConfig {
                 listen,
                 psk,
                 allow_private,
+                allow_dst,
+                reply_data_paths,
             })
             .await
         }

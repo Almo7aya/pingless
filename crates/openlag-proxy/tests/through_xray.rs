@@ -91,6 +91,9 @@ async fn udp_through_vless_server() {
             probe_interval_ms: 250,
             switch_margin_ms: 5.0,
             flow_idle_secs: 120,
+            idle_probe_interval_ms: None,
+            busy_pps: 5,
+            busy_hold_secs: 30,
         },
         Arc::new(move |d: Downstream<'_>| sink.lock().push((d.from, d.payload.to_vec()))),
     )
