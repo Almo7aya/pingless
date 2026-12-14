@@ -8,7 +8,7 @@ works with the WireGuard interface keep working; only the transport underneath c
 
 ```
  router                                         relay VPS
- wg (10.77.0.14) ──► openlag-fwd ──┬─ eth2 ──────────────► exit :7000  ──► wg :51820
+ wg (10.99.0.2) ───► openlag-fwd ──┬─ eth2 ──────────────► exit :7000  ──► wg :51820
    endpoint 127.0.0.1:59410        ├─ eth3 ──────────────► exit :47000 ─┘   (loopback)
                                    └─ eth3 ─► bridge (other provider) ─┘
 ```
@@ -64,7 +64,7 @@ by address, they keep to their uplink when the address changes or when policy ro
 With `status_file` set, a JSON file is rewritten every `status_interval_secs`:
 `paths` (per route: `srtt_ms`, `jitter_ms`, `loss_pct`, `alive`, `active`, bytes),
 `flows`, `busy` (fast probing), `packets_up`, `packets_down`, `peer` and more.
-Route changes are logged (`exit madrid: active routes ["wan3", "wan2-bridge"]`).
+Route changes are logged (`exit zurich: active routes ["wan3", "wan2-bridge"]`).
 
 ## Sizes and data
 

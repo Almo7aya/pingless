@@ -278,13 +278,11 @@ Names and addresses are in `AGENTS.local.md`.
 ### Open items
 
 1. **The router deploy is on hold** until the owner says go (rule 3).
-2. **The trial plan needs a new target.** The plan from 2026-12-08 was:
-   1. A second WireGuard interface on the Madrid server, on another port, with an `openlag-relay` exit beside it.
-   2. A bridge on the Marseille server.
-   3. openlag-fwd on the router, over the same two uplinks.
+2. **The trial plan targets the Zurich server** (the owner's decision, 2026-12-14). It replaces the 2026-12-08 plan, which used the Madrid server, now removed. It is still on hold (item 1):
+   1. A second WireGuard interface on the Zurich server, on another port, with an `openlag-relay` exit beside it. The current engarde tunnel to Zurich stays as it is.
+   2. A bridge on the Marseille server, for a route through another provider.
+   3. openlag-fwd on the router, over the same two uplinks the Zurich engarde tunnel uses. `AGENTS.local.md` lists them.
    4. Compare the two in real matches, then maybe retire engarde.
-
-   Madrid is gone. The same shape on the Zurich server is the obvious successor, but the owner decides. Ask; don't assume.
 3. **No live WireGuard test yet.** Before the router, test a tunnel through openlag-fwd and an exit. Either:
    - in WSL, which needs `wireguard-tools` installed in the distro (ask first);
    - or on a server, only with the go-ahead.
@@ -292,7 +290,7 @@ Names and addresses are in `AGENTS.local.md`.
 5. **netmode integration hasn't started.** netmode is the owner's set of router scripts, in a separate repo.
    - **The watchdog only understands engarde.** It reads engarde's flows from conntrack and restarts the engarde instance. Leave an openlag-fwd tunnel out of its list: openlag-fwd drops dead routes itself.
    - **Relay status** in netmode could read openlag-fwd's status JSON.
-   - **Don't commit in the netmode repo** without the owner. It has uncommitted local work.
+   - **Don't commit in the netmode repo** without the owner.
 6. **engarde's exclude lists.** Any new tunnel interface on the router must go into every engarde client's `excludedInterfaces`, or engarde starts sending through it. This was learned the hard way with the Madrid relay.
 7. **rustfmt.** Four spots in our hunks differ from rustfmt:
    - `openlag-core/src/config.rs`: the `device` check;

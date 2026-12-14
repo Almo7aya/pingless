@@ -10,9 +10,9 @@ listen = "127.0.0.1:59410"
 target = "127.0.0.1:51820"
 
 # Pre-shared key (same as OPENLAG_PSK on the exit), one line, readable by root only.
-psk_file = "/etc/openlag/madrid.psk"
+psk_file = "/etc/openlag/zurich.psk"
 # Routes, flow and counters as JSON, rewritten every status_interval_secs.
-status_file = "/var/run/openlag/madrid.json"
+status_file = "/var/run/openlag/zurich.json"
 status_interval_secs = 2
 
 # Every packet goes over the best 2 routes; the first copy to arrive wins.
@@ -29,7 +29,7 @@ busy_hold_secs = 30
 switch_margin_ms = 5.0
 
 [[exits]]
-name = "madrid"
+name = "zurich"
 routes = [
   # device = pin the route to an uplink (SO_BINDTODEVICE); holds under mwan3/policy routing.
   { name = "wan2",        via = "203.0.113.10:7000",  device = "eth2" },
