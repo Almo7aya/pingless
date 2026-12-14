@@ -11,3 +11,5 @@ docs/exitlag-analysis.md
 /crates/openlag-setup/ui/i18n.js
 /crates/openlag-setup/gen
 /dist
+# Machine details for coding agents (addresses, hosts); never published.
+/AGENTS.local.md
